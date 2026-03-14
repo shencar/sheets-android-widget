@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Sheet Widget</string>
+    <string name="widget_description">Display data and charts from Google Sheets on your home screen</string>
+    <string name="sign_in">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sheet_url_hint">Paste Google Sheets URL or ID</string>
+    <string name="tab_name_hint">Sheet tab name (default: first tab)</string>
+    <string name="save">Save</string>
+    <string name="refresh">Refresh</string>
+    <string name="no_data">No data yet. Tap to configure.</string>
+    <string name="auth_expired">Tap to sign in</string>
+    <string name="error_network">No network connection</string>
+    <string name="last_updated">Updated %1$s</string>
+</resources>
