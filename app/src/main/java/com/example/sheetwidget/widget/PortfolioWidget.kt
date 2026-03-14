@@ -5,12 +5,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
+import android.appwidget.AppWidgetManager
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.*
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -18,6 +21,8 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.components.Scaffold
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
 import androidx.glance.layout.*
 import androidx.glance.text.FontWeight
@@ -30,6 +35,7 @@ import com.example.sheetwidget.data.SheetDataConverter
 import com.example.sheetwidget.data.SheetDatabase
 import com.example.sheetwidget.data.DataStoreManager
 import com.example.sheetwidget.ui.MainActivity
+import com.example.sheetwidget.ui.WidgetConfigActivity
 import androidx.room.Room
 import java.io.File
 import java.time.Instant
@@ -62,26 +68,32 @@ class PortfolioWidget : GlanceAppWidget() {
         val dsManager = DataStoreManager(context)
         val config = dsManager.getWidgetConfig(appWidgetId)
         val chartType = config?.chartType ?: "auto"
+        val displayMode = config?.displayMode ?: "chart"
 
-        Log.w("PortfolioWidget", "Widget $appWidgetId: chartType=$chartType, hasData=${data != null}, rows=${data?.rows?.size ?: 0}, headers=${data?.headers}")
+        Log.w("PortfolioWidget", "Widget $appWidgetId: chartType=$chartType, displayMode=$displayMode, hasData=${data != null}, rows=${data?.rows?.size ?: 0}, headers=${data?.headers}")
 
         provideContent {
             val size = LocalSize.current
-            WidgetContent(context, data, size, chartType, appWidgetId)
+            WidgetContent(context, data, size, chartType, appWidgetId, displayMode)
         }
     }
 }
 
 @Composable
-private fun WidgetContent(context: Context, data: SheetData?, size: DpSize, chartType: String, widgetId: Int) {
+private fun WidgetContent(context: Context, data: SheetData?, size: DpSize, chartType: String, widgetId: Int, displayMode: String = "chart") {
+    val widgetIdKey = ActionParameters.Key<Int>(AppWidgetManager.EXTRA_APPWIDGET_ID)
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(16.dp)
-            .clickable(actionStartActivity<MainActivity>())
+            .clickable(actionStartActivity<WidgetConfigActivity>(
+                parameters = actionParametersOf(widgetIdKey to widgetId)
+            ))
     ) {
         if (data == null || data.rows.isEmpty()) {
             EmptyState()
+        } else if (displayMode == "table") {
+            RawTableLayout(data)
         } else if (chartType != "auto") {
             // Explicit chart type: show chart-focused layout
             ChartFocusedLayout(context, data, size, chartType, widgetId)
@@ -146,6 +158,77 @@ private fun ChartFocusedLayout(context: Context, data: SheetData, size: DpSize, 
                 )
             )
         }
+    }
+}
+
+// ──────────────────────────────────────────────────────────────
+// RAW TABLE: Display raw spreadsheet data in a table
+// ──────────────────────────────────────────────────────────────
+
+@Composable
+private fun RawTableLayout(data: SheetData) {
+    val maxCols = data.headers.size.coerceAtMost(6)
+
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(ColorProvider(Color(0xFF1A1A2E)))
+            .cornerRadius(16.dp)
+            .padding(8.dp)
+    ) {
+        // Header row
+        Row(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 4.dp)) {
+            for (i in 0 until maxCols) {
+                Text(
+                    text = data.headers[i],
+                    style = TextStyle(
+                        color = ColorProvider(Color.White),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight()
+                )
+            }
+        }
+        // Divider
+        Box(
+            modifier = GlanceModifier.fillMaxWidth().height(1.dp)
+                .background(ColorProvider(Color(0xFF333355)))
+        ) {}
+
+        // Scrollable data rows via LazyColumn
+        LazyColumn(
+            modifier = GlanceModifier.fillMaxWidth().defaultWeight()
+        ) {
+            itemsIndexed(data.rows) { idx, row ->
+                val rowBg = if (idx % 2 == 0) Color(0xFF1A1A2E) else Color(0xFF22223A)
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth()
+                        .background(ColorProvider(rowBg))
+                        .padding(vertical = 2.dp)
+                ) {
+                    for (i in 0 until maxCols) {
+                        Text(
+                            text = row.getOrElse(i) { "" },
+                            style = TextStyle(
+                                color = ColorProvider(Color(0xFFD0D0D0)),
+                                fontSize = 9.sp
+                            ),
+                            maxLines = 1,
+                            modifier = GlanceModifier.defaultWeight()
+                        )
+                    }
+                }
+            }
+        }
+
+        // Timestamp
+        Spacer(modifier = GlanceModifier.height(2.dp))
+        Text(
+            text = "Updated " + formatTime(data.lastUpdated),
+            style = TextStyle(color = ColorProvider(Color(0xFF666666)), fontSize = 8.sp)
+        )
     }
 }
 

@@ -9,11 +9,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
@@ -111,7 +115,7 @@ class WidgetConfigActivity : ComponentActivity() {
 
 // ── Config flow: Pick Spreadsheet → Pick Tab → Chart Type → Save ──
 
-private enum class ConfigStep { PICK_SHEET, PICK_TAB, PICK_CHART, CHART_TYPE }
+private enum class ConfigStep { PICK_SHEET, PICK_TAB, PICK_DISPLAY_MODE, PICK_CHART, CHART_TYPE, PICK_RANGE }
 
 private fun mapGoogleChartType(apiType: String): String = when (apiType.uppercase()) {
     "PIE" -> "pie"
@@ -163,9 +167,15 @@ private fun ConfigFlow(
             onSelect = { tab, tabs ->
                 selectedTab = tab
                 allTabs = tabs
-                step = ConfigStep.PICK_CHART
+                step = ConfigStep.PICK_DISPLAY_MODE
             },
             onBack = { step = ConfigStep.PICK_SHEET }
+        )
+
+        ConfigStep.PICK_DISPLAY_MODE -> DisplayModePicker(
+            onSelectChart = { step = ConfigStep.PICK_CHART },
+            onSelectTable = { step = ConfigStep.PICK_RANGE },
+            onBack = { step = ConfigStep.PICK_TAB }
         )
 
         ConfigStep.PICK_CHART -> EmbeddedChartPicker(
@@ -210,7 +220,27 @@ private fun ConfigFlow(
                     )
                 )
             },
-            onBack = { step = ConfigStep.PICK_CHART }
+            onBack = { step = ConfigStep.PICK_DISPLAY_MODE }
+        )
+
+        ConfigStep.PICK_RANGE -> RangePicker(
+            sheetsRepository = sheetsRepository,
+            accountName = accountName!!,
+            spreadsheet = selectedSheet!!,
+            tab = selectedTab!!,
+            onSave = { range ->
+                onSave(
+                    WidgetConfig(
+                        spreadsheetId = selectedSheet!!.id,
+                        tabName = selectedTab!!.title,
+                        chartType = "auto",
+                        gid = selectedTab!!.sheetId,
+                        displayMode = "table",
+                        dataRange = range
+                    )
+                )
+            },
+            onBack = { step = ConfigStep.PICK_DISPLAY_MODE }
         )
     }
 }
@@ -494,6 +524,274 @@ private fun EmbeddedChartPicker(
             }
         }
     }
+}
+
+// ── Step 3b: Pick display mode (Chart or Table) ──
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DisplayModePicker(
+    onSelectChart: () -> Unit,
+    onSelectTable: () -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Display Mode") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                "How should the widget display data?",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { onSelectChart() },
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.BarChart,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column {
+                        Text("Chart", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Display an embedded chart or auto-generated chart",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { onSelectTable() },
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.TableChart,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column {
+                        Text("Raw Data Table", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Display raw spreadsheet cells in a table",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Step 3c: Pick data range for table mode ──
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RangePicker(
+    sheetsRepository: SheetsRepository,
+    accountName: String,
+    spreadsheet: SheetsRepository.SpreadsheetInfo,
+    tab: SheetsRepository.TabInfo,
+    onSave: (String?) -> Unit,
+    onBack: () -> Unit
+) {
+    var previewData by remember { mutableStateOf<com.example.sheetwidget.data.SheetData?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var rangeText by remember { mutableStateOf("") }
+
+    LaunchedEffect(spreadsheet.id, tab.title) {
+        isLoading = true
+        error = null
+        try {
+            val data = sheetsRepository.fetchFromApi(spreadsheet.id, tab.title, accountName)
+            previewData = data
+            // Pre-populate range with full extent
+            val totalRows = data.rows.size + 1 // +1 for header
+            val totalCols = data.headers.size
+            if (totalCols > 0) {
+                val lastCol = columnLetter(totalCols)
+                rangeText = "A1:${lastCol}${totalRows}"
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("WidgetConfig", "Error loading preview data", e)
+            error = e.message ?: "Failed to load data"
+        }
+        isLoading = false
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Select Range") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding)
+        ) {
+            // Range input
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = rangeText,
+                    onValueChange = { rangeText = it },
+                    label = { Text("Range (A1 notation)") },
+                    placeholder = { Text("e.g. A1:D10") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = {
+                    val trimmed = rangeText.trim()
+                    onSave(trimmed.ifEmpty { null })
+                }) {
+                    Text("Done")
+                }
+            }
+
+            HorizontalDivider()
+
+            // Data preview
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    isLoading -> CircularProgressIndicator()
+                    error != null -> Text(error!!, color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(24.dp))
+                    previewData != null -> {
+                        val data = previewData!!
+                        val scrollStateH = rememberScrollState()
+                        val scrollStateV = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(8.dp)
+                                .verticalScroll(scrollStateV)
+                        ) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(scrollStateH)
+                            ) {
+                                Column {
+                                    // Header row
+                                    Row {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(36.dp)
+                                                .padding(4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        data.headers.forEachIndexed { colIdx, header ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(100.dp)
+                                                    .background(
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    )
+                                                    .padding(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${columnLetter(colIdx + 1)}: $header",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // Data rows
+                                    data.rows.forEachIndexed { rowIdx, row ->
+                                        Row {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(36.dp)
+                                                    .padding(4.dp),
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                Text(
+                                                    "${rowIdx + 2}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            row.forEach { cell ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(100.dp)
+                                                        .padding(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = cell,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Convert 1-based column number to letter(s): 1=A, 2=B, ..., 26=Z, 27=AA */
+private fun columnLetter(col: Int): String {
+    var c = col
+    val sb = StringBuilder()
+    while (c > 0) {
+        c--
+        sb.insert(0, ('A' + (c % 26)))
+        c /= 26
+    }
+    return sb.toString()
 }
 
 // ── Step 4: Chart type + confirm ──

@@ -111,13 +111,15 @@ class SheetsRepository @Inject constructor(
         spreadsheetId: String,
         tabName: String?,
         accountName: String,
-        gid: Int? = null
+        gid: Int? = null,
+        dataRange: String? = null
     ): SheetData = withContext(Dispatchers.IO) {
         val service = buildSheetsService(accountName)
         val sheetTitle = tabName ?: resolveSheetName(service, spreadsheetId, gid)
         
         // Quote the sheet name to handle spaces and special characters in A1 notation
-        val range = "'${sheetTitle.replace("'", "''")}'"
+        val quotedSheet = "'${sheetTitle.replace("'", "''")}'"
+        val range = if (dataRange != null) "$quotedSheet!$dataRange" else quotedSheet
 
         Log.w("SheetsRepository", "Fetching values for range: $range")
         val response = service.spreadsheets().values()
@@ -230,12 +232,12 @@ class SheetsRepository @Inject constructor(
         val accountName = dataStoreManager.getAccountName()
             ?: throw IllegalStateException("No Google account signed in")
 
-        var data = fetchFromApi(config.spreadsheetId, config.tabName, accountName, config.gid)
+        var data = fetchFromApi(config.spreadsheetId, config.tabName, accountName, config.gid, config.dataRange)
         
         // If tabName returned 0 rows, it may be a chart-only sheet — fall back to the first GRID sheet
         if (data.rows.isEmpty() && config.tabName != null) {
             Log.w("SheetsRepository", "Tab '${config.tabName}' returned 0 rows, falling back to first GRID sheet")
-            data = fetchFromApi(config.spreadsheetId, null, accountName, null)
+            data = fetchFromApi(config.spreadsheetId, null, accountName, null, config.dataRange)
         }
         
         val entity = SheetDataConverter.toEntity(widgetId, config.spreadsheetId, config.tabName ?: "", data)

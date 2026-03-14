@@ -22,7 +22,9 @@ data class WidgetConfig(
     val chartType: String = "auto", // auto, line, pie, bar
     val gid: Int? = null,
     val chartIndex: Int? = null, // index of embedded chart on the tab (for Apps Script image fetch)
-    val chartTabName: String? = null // tab where the chart is positioned (may differ from data tab)
+    val chartTabName: String? = null, // tab where the chart is positioned (may differ from data tab)
+    val displayMode: String = "chart", // "chart" or "table"
+    val dataRange: String? = null // A1 notation range, e.g. "A1:D10"; null = entire sheet
 )
 
 @Singleton
