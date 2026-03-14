@@ -2,6 +2,7 @@ package com.example.sheetwidget.widget
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.Composable
@@ -23,12 +24,14 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.example.sheetwidget.R
 import com.example.sheetwidget.data.SheetData
 import com.example.sheetwidget.data.SheetDataConverter
 import com.example.sheetwidget.data.SheetDatabase
 import com.example.sheetwidget.data.DataStoreManager
 import com.example.sheetwidget.ui.MainActivity
 import androidx.room.Room
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -64,23 +67,16 @@ class PortfolioWidget : GlanceAppWidget() {
 
         provideContent {
             val size = LocalSize.current
-            WidgetContent(context, data, size, chartType)
+            WidgetContent(context, data, size, chartType, appWidgetId)
         }
     }
 }
 
 @Composable
-private fun WidgetContent(context: Context, data: SheetData?, size: DpSize, chartType: String) {
-    val bg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        GlanceModifier.background(Color(0xFF1A1A2E))
-    } else {
-        GlanceModifier.background(Color(0xFF1A1A2E))
-    }
-
+private fun WidgetContent(context: Context, data: SheetData?, size: DpSize, chartType: String, widgetId: Int) {
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .then(bg)
             .cornerRadius(16.dp)
             .clickable(actionStartActivity<MainActivity>())
     ) {
@@ -88,7 +84,7 @@ private fun WidgetContent(context: Context, data: SheetData?, size: DpSize, char
             EmptyState()
         } else if (chartType != "auto") {
             // Explicit chart type: show chart-focused layout
-            ChartFocusedLayout(context, data, size, chartType)
+            ChartFocusedLayout(context, data, size, chartType, widgetId)
         } else {
             when {
                 size.width >= 250.dp && size.height >= 250.dp -> LargeLayout(context, data, chartType)
@@ -104,10 +100,12 @@ private fun WidgetContent(context: Context, data: SheetData?, size: DpSize, char
 // ──────────────────────────────────────────────────────────────
 
 @Composable
-private fun ChartFocusedLayout(context: Context, data: SheetData, size: DpSize, chartType: String) {
+private fun ChartFocusedLayout(context: Context, data: SheetData, size: DpSize, chartType: String, widgetId: Int) {
+    // Prefer the Apps Script image (exact Google Sheets chart) if available
+    val appsScriptBitmap = loadChartImageFile(context, widgetId)
     val chartW = (size.width.value * 2).toInt().coerceAtLeast(200)
     val chartH = (size.height.value * 2).toInt().coerceAtLeast(200)
-    val chartBitmap = ChartRenderer.renderAuto(context, data, chartW, chartH, chartType)
+    val chartBitmap = appsScriptBitmap ?: ChartRenderer.renderAuto(context, data, chartW, chartH, chartType)
 
     Column(
         modifier = GlanceModifier.fillMaxSize().padding(8.dp),
@@ -133,13 +131,21 @@ private fun ChartFocusedLayout(context: Context, data: SheetData, size: DpSize, 
                 )
             }
         }
-        Text(
-            text = formatTime(data.lastUpdated),
-            style = TextStyle(
-                color = ColorProvider(Color(0xFF666666)),
-                fontSize = 8.sp
+        Box(
+            modifier = GlanceModifier
+                .background(ColorProvider(Color(0xE6FFFFFF)))
+                .cornerRadius(12.dp)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Updated " + formatTime(data.lastUpdated),
+                style = TextStyle(
+                    color = ColorProvider(Color(0xFF333333)),
+                    fontSize = 10.sp
+                )
             )
-        )
+        }
     }
 }
 
@@ -512,4 +518,21 @@ private fun formatTime(instant: Instant): String {
     val formatter = DateTimeFormatter.ofPattern("h:mm a")
         .withZone(ZoneId.systemDefault())
     return formatter.format(instant)
+}
+
+private fun formatRelativeTime(instant: Instant): String {
+    val now = Instant.now()
+    val seconds = java.time.Duration.between(instant, now).seconds
+    return when {
+        seconds < 60 -> "Updated just now"
+        seconds < 3600 -> "Updated ${seconds / 60}m ago"
+        seconds < 86400 -> "Updated ${seconds / 3600}h ago"
+        else -> "Updated ${seconds / 86400}d ago"
+    }
+}
+
+private fun loadChartImageFile(context: Context, widgetId: Int): Bitmap? {
+    val file = File(context.filesDir, "chart_images/widget_${widgetId}.png")
+    if (!file.exists()) return null
+    return BitmapFactory.decodeFile(file.absolutePath)
 }

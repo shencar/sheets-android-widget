@@ -14,6 +14,7 @@ class PortfolioWidgetReceiver : GlanceAppWidgetReceiver() {
         super.onEnabled(context)
         // Start periodic sync when the first widget is added
         SyncWorker.enqueuePeriodicSync(context)
+        SyncWorker.enqueueMinuteSync(context)
     }
 
     override fun onDisabled(context: Context) {

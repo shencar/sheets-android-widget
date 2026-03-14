@@ -200,6 +200,9 @@ private fun MainScreen(
                     }
                 }
 
+                // Apps Script URL for exact chart rendering
+                AppsScriptUrlCard(dataStoreManager)
+
                 // Manual sync button
                 OutlinedButton(
                     onClick = { SyncWorker.enqueueSingleSync(context) },
@@ -209,6 +212,53 @@ private fun MainScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Sync All Widgets Now")
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppsScriptUrlCard(dataStoreManager: DataStoreManager) {
+    val savedUrl by dataStoreManager.appsScriptUrlFlow.collectAsState(initial = null)
+    var urlText by remember(savedUrl) { mutableStateOf(savedUrl ?: "") }
+    val scope = rememberCoroutineScope()
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Chart Image (Optional)",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Paste your Google Apps Script Web App URL to display exact chart images from Sheets.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedTextField(
+                value = urlText,
+                onValueChange = { urlText = it },
+                label = { Text("Apps Script URL") },
+                placeholder = { Text("https://script.google.com/.../exec") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    scope.launch {
+                        dataStoreManager.setAppsScriptUrl(urlText.trim())
+                    }
+                },
+                enabled = urlText.isNotBlank()
+            ) {
+                Text("Save")
             }
         }
     }

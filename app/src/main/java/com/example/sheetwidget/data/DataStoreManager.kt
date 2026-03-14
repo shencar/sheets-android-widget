@@ -20,7 +20,9 @@ data class WidgetConfig(
     val spreadsheetId: String,
     val tabName: String?,
     val chartType: String = "auto", // auto, line, pie, bar
-    val gid: Int? = null
+    val gid: Int? = null,
+    val chartIndex: Int? = null, // index of embedded chart on the tab (for Apps Script image fetch)
+    val chartTabName: String? = null // tab where the chart is positioned (may differ from data tab)
 )
 
 @Singleton
@@ -31,6 +33,7 @@ class DataStoreManager @Inject constructor(
 
     companion object {
         private val KEY_ACCOUNT_NAME = stringPreferencesKey("account_name")
+        private val KEY_APPS_SCRIPT_URL = stringPreferencesKey("apps_script_url")
         private fun widgetConfigKey(widgetId: Int) = stringPreferencesKey("widget_config_$widgetId")
     }
 
@@ -53,6 +56,22 @@ class DataStoreManager @Inject constructor(
     suspend fun clearAccount() {
         context.dataStore.edit { prefs ->
             prefs.remove(KEY_ACCOUNT_NAME)
+        }
+    }
+
+    // --- Apps Script URL ---
+
+    val appsScriptUrlFlow: Flow<String?> = context.dataStore.data.map { prefs ->
+        prefs[KEY_APPS_SCRIPT_URL]
+    }
+
+    suspend fun getAppsScriptUrl(): String? {
+        return context.dataStore.data.first()[KEY_APPS_SCRIPT_URL]
+    }
+
+    suspend fun setAppsScriptUrl(url: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_APPS_SCRIPT_URL] = url
         }
     }
 

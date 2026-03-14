@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
@@ -172,7 +173,7 @@ private fun ConfigFlow(
             accountName = accountName!!,
             spreadsheet = selectedSheet!!,
             tab = selectedTab!!,
-            onSelectChart = { chart ->
+            onSelectChart = { chart, chartIndex ->
                 // Use the chart's source data tab if available, otherwise fall back to selected tab
                 val dataTab = if (chart.sourceSheetId != null) {
                     allTabs.find { it.sheetId == chart.sourceSheetId } ?: selectedTab!!
@@ -184,7 +185,9 @@ private fun ConfigFlow(
                         spreadsheetId = selectedSheet!!.id,
                         tabName = dataTab.title,
                         chartType = mapGoogleChartType(chart.chartType),
-                        gid = dataTab.sheetId
+                        gid = dataTab.sheetId,
+                        chartIndex = chartIndex,
+                        chartTabName = selectedTab!!.title
                     )
                 )
             },
@@ -402,7 +405,7 @@ private fun EmbeddedChartPicker(
     accountName: String,
     spreadsheet: SheetsRepository.SpreadsheetInfo,
     tab: SheetsRepository.TabInfo,
-    onSelectChart: (SheetsRepository.ChartInfo) -> Unit,
+    onSelectChart: (SheetsRepository.ChartInfo, Int) -> Unit,
     onUseRawData: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -449,7 +452,7 @@ private fun EmbeddedChartPicker(
                 CircularProgressIndicator()
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(charts) { chart ->
+                    itemsIndexed(charts) { index, chart ->
                         ListItem(
                             headlineContent = {
                                 Text(chart.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -465,7 +468,7 @@ private fun EmbeddedChartPicker(
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary)
                             },
-                            modifier = Modifier.clickable { onSelectChart(chart) }
+                            modifier = Modifier.clickable { onSelectChart(chart, index) }
                         )
                         HorizontalDivider()
                     }

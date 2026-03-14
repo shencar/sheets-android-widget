@@ -1,6 +1,9 @@
 package com.example.sheetwidget.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
 import com.google.api.client.http.javanet.NetHttpTransport
@@ -12,6 +15,9 @@ import com.google.api.services.sheets.v4.SheetsScopes
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -250,5 +256,93 @@ class SheetsRepository @Inject constructor(
     /** Delete cached data when a widget is removed. */
     suspend fun deleteWidget(widgetId: Int) {
         dao.deleteByWidgetId(widgetId)
+    }
+
+    /** Fetch chart image from Google Apps Script web app. */
+    suspend fun fetchChartImage(
+        appsScriptUrl: String,
+        spreadsheetId: String,
+        tabName: String,
+        chartIndex: Int
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            val targetUrl = "$appsScriptUrl?spreadsheetId=$spreadsheetId&tabName=$tabName&chartIndex=$chartIndex"
+            Log.w("SheetsRepository", "Fetching chart image from Apps Script: $targetUrl")
+
+            // Manually follow redirects — Google Apps Script does 302 chains
+            // that HttpURLConnection.instanceFollowRedirects can't handle (cross-domain)
+            var currentUrl = targetUrl
+            var body: String? = null
+            for (i in 0 until 5) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 30_000
+                    readTimeout = 30_000
+                    requestMethod = "GET"
+                }
+                val code = conn.responseCode
+                Log.w("SheetsRepository", "Redirect hop $i: HTTP $code -> ${conn.getHeaderField("Location")?.take(80) ?: "(no location)"}")
+                if (code in 301..303 || code == 307 || code == 308) {
+                    val location = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (location == null) {
+                        Log.w("SheetsRepository", "Redirect with no Location header")
+                        return@withContext null
+                    }
+                    currentUrl = location
+                    continue
+                }
+                if (code != 200) {
+                    Log.w("SheetsRepository", "Apps Script returned HTTP $code")
+                    conn.disconnect()
+                    return@withContext null
+                }
+                body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                break
+            }
+
+            if (body == null) {
+                Log.w("SheetsRepository", "Too many redirects from Apps Script")
+                return@withContext null
+            }
+
+            val json = try {
+                org.json.JSONObject(body)
+            } catch (e: org.json.JSONException) {
+                Log.w("SheetsRepository", "Response is not JSON, first 300 chars: ${body.take(300)}")
+                return@withContext null
+            }
+            if (!json.optBoolean("success", false)) {
+                Log.w("SheetsRepository", "Apps Script error: ${json.optString("error", "unknown")}")
+                return@withContext null
+            }
+
+            val base64 = json.getString("base64")
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: Exception) {
+            Log.e("SheetsRepository", "Failed to fetch chart image", e)
+            null
+        }
+    }
+
+    /** Save a chart bitmap to internal storage for widget rendering. */
+    fun saveChartImage(widgetId: Int, bitmap: Bitmap) {
+        val file = chartImageFile(widgetId)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** Load a cached chart image from internal storage. */
+    fun loadChartImage(widgetId: Int): Bitmap? {
+        val file = chartImageFile(widgetId)
+        if (!file.exists()) return null
+        return BitmapFactory.decodeFile(file.absolutePath)
+    }
+
+    private fun chartImageFile(widgetId: Int): File {
+        val dir = File(context.filesDir, "chart_images")
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, "widget_${widgetId}.png")
     }
 }

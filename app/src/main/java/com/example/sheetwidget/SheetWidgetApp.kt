@@ -21,5 +21,6 @@ class SheetWidgetApp : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         SyncWorker.enqueuePeriodicSync(this)
+        SyncWorker.enqueueMinuteSync(this)
     }
 }

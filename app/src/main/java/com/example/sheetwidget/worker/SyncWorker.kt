@@ -38,6 +38,7 @@ class SyncWorker @AssistedInject constructor(
         }
 
         var anyFailed = false
+        val appsScriptUrl = dataStoreManager.getAppsScriptUrl()
 
         for (glanceId in glanceIds) {
             val appWidgetId = manager.getAppWidgetId(glanceId)
@@ -49,10 +50,32 @@ class SyncWorker @AssistedInject constructor(
             result.onSuccess {
                 Log.w(TAG, "Synced widget $appWidgetId: ${it.rows.size} rows, headers=${it.headers}")
             }
+
+            // Fetch chart image from Apps Script if configured
+            if (appsScriptUrl != null) {
+                val config = dataStoreManager.getWidgetConfig(appWidgetId)
+                if (config != null && config.chartType != "auto" && config.chartIndex != null) {
+                    val chartTab = config.chartTabName ?: config.tabName ?: continue
+                    try {
+                        val bitmap = repository.fetchChartImage(
+                            appsScriptUrl, config.spreadsheetId, chartTab, config.chartIndex
+                        )
+                        if (bitmap != null) {
+                            repository.saveChartImage(appWidgetId, bitmap)
+                            Log.w(TAG, "Chart image saved for widget $appWidgetId")
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to fetch chart image for widget $appWidgetId", e)
+                    }
+                }
+            }
         }
 
         // Update all widget instances
         PortfolioWidget().updateAll(applicationContext)
+
+        // Re-enqueue the next 1-minute sync
+        enqueueMinuteSync(applicationContext)
 
         return if (anyFailed) Result.retry() else Result.success()
     }
@@ -60,6 +83,8 @@ class SyncWorker @AssistedInject constructor(
     companion object {
         private const val TAG = "SyncWorker"
         private const val WORK_NAME = "sheet_widget_sync"
+        private const val MINUTE_WORK_NAME = "sheet_widget_minute_sync"
+        private const val MINUTE_SYNC_TAG = "minute_sync"
 
         fun enqueuePeriodicSync(context: Context) {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(
@@ -69,6 +94,19 @@ class SyncWorker @AssistedInject constructor(
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
+                request
+            )
+        }
+
+        /** Enqueue a repeating 1-minute sync chain using one-time work requests. */
+        fun enqueueMinuteSync(context: Context) {
+            val request = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInitialDelay(1, TimeUnit.MINUTES)
+                .addTag(MINUTE_SYNC_TAG)
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                MINUTE_WORK_NAME,
+                androidx.work.ExistingWorkPolicy.REPLACE,
                 request
             )
         }
