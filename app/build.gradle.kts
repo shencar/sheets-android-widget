@@ -10,6 +10,15 @@ android {
     namespace = "com.example.sheetwidget"
     compileSdk = 35
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("../release-keystore.jks")
+            storePassword = "sheetwidget123"
+            keyAlias = "sheetwidget"
+            keyPassword = "sheetwidget123"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.example.sheetwidget"
         minSdk = 26
@@ -20,7 +29,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
